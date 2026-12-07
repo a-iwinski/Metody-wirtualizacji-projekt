@@ -1,18 +1,23 @@
-# AI: plik przygotowany z pomocą Claude (Anthropic) – API backendu (KM1 + KM2)
+# AI: plik przygotowany z pomocą Claude (Anthropic) – API backendu (KM1, KM2, zmiana od klienta)
 import os
 from typing import Literal
+from urllib.parse import unquote
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Inwentaryzacja sprzętu IT")
 
 # Dozwolone statusy urządzenia
 Status = Literal["w_uzyciu", "w_magazynie", "w_naprawie", "wycofany"]
+
+# Pola urządzenia, których zmiany zapisujemy w historii
+TRACKED_FIELDS = ["name", "serial_number", "category_id", "location_id", "status"]
 
 
 class DeviceIn(BaseModel):
@@ -34,6 +39,14 @@ def get_conn():
         dbname=os.environ["DB_NAME"],
         row_factory=dict_row,
     )
+
+
+def current_user(x_user: str | None) -> str:
+    """Kto wykonuje zmianę – z nagłówka X-User (kodowanie URL, żeby przeszły polskie znaki)."""
+    user = unquote(x_user or "").strip()
+    if len(user) > 100:
+        raise HTTPException(400, "Nazwa użytkownika (X-User) może mieć maksymalnie 100 znaków")
+    return user or "anonim"
 
 
 # ---------- obsługa błędów ----------
@@ -75,20 +88,38 @@ def health():
 
 @app.get("/api/categories")
 def list_categories():
+    """Lista kategorii (do formularza)."""
     with get_conn() as conn:
         return conn.execute("SELECT id, name FROM categories ORDER BY name").fetchall()
 
 
 @app.get("/api/locations")
 def list_locations():
+    """Lista lokalizacji (do formularza)."""
     with get_conn() as conn:
         return conn.execute("SELECT id, name FROM locations ORDER BY name").fetchall()
+
+
+# ---------- historia (zmiana od klienta) ----------
+
+def add_history(conn, device_id: int, action: str, user: str, old: dict | None, new: dict | None):
+    """Zapis wpisu historii: tylko pola, które się zmieniły, w formacie {"pole": {"old": .., "new": ..}}."""
+    changes = {}
+    for f in TRACKED_FIELDS:
+        o = old.get(f) if old else None
+        n = new.get(f) if new else None
+        if o != n:
+            changes[f] = {"old": o, "new": n}
+    conn.execute(
+        "INSERT INTO device_history (device_id, action, changed_by, changes) VALUES (%s, %s, %s, %s)",
+        (device_id, action, user, Jsonb(changes)),
+    )
 
 
 # ---------- urządzenia (CRUD) ----------
 
 DEVICE_SELECT = """
-    SELECT d.id, d.name, d.serial_number, d.status, d.created_at,
+    SELECT d.id, d.name, d.serial_number, d.status, d.created_at, d.deleted_at,
            d.category_id, c.name AS category,
            d.location_id, l.name AS location
     FROM devices d
@@ -97,30 +128,34 @@ DEVICE_SELECT = """
 """
 
 
-def fetch_device(conn, device_id: int):
-    device = conn.execute(DEVICE_SELECT + " WHERE d.id = %s", (device_id,)).fetchone()
+def fetch_device(conn, device_id: int, include_deleted: bool = False):
+    """Pojedyncze urządzenie; 404 jeśli nie istnieje (lub jest usunięte)."""
+    sql = DEVICE_SELECT + " WHERE d.id = %s" + ("" if include_deleted else " AND d.deleted_at IS NULL")
+    device = conn.execute(sql, (device_id,)).fetchone()
     if device is None:
         raise HTTPException(404, f"Urządzenie o id={device_id} nie istnieje")
     return device
 
 
 @app.get("/api/devices")
-def list_devices():
-    """Lista wszystkich urządzeń."""
+def list_devices(include_deleted: bool = False):
+    """Lista urządzeń; ?include_deleted=true pokazuje też usunięte (archiwum)."""
+    sql = DEVICE_SELECT + ("" if include_deleted else " WHERE d.deleted_at IS NULL") + " ORDER BY d.id"
     with get_conn() as conn:
-        return conn.execute(DEVICE_SELECT + " ORDER BY d.id").fetchall()
+        return conn.execute(sql).fetchall()
 
 
 @app.get("/api/devices/{device_id}")
 def get_device(device_id: int):
-    """Pojedyncze urządzenie; 404 jeśli nie istnieje."""
+    """Pojedyncze urządzenie; 404 jeśli nie istnieje lub zostało usunięte."""
     with get_conn() as conn:
         return fetch_device(conn, device_id)
 
 
 @app.post("/api/devices", status_code=201)
-def create_device(data: DeviceIn):
-    """Dodanie urządzenia; 400 przy błędnych danych, 409 przy duplikacie nr seryjnego."""
+def create_device(data: DeviceIn, x_user: str | None = Header(default=None, max_length=300)):
+    """Dodanie urządzenia + wpis CREATE w historii; 400 przy błędnych danych, 409 przy duplikacie."""
+    user = current_user(x_user)
     try:
         with get_conn() as conn:
             new_id = conn.execute(
@@ -128,34 +163,49 @@ def create_device(data: DeviceIn):
                    VALUES (%s, %s, %s, %s, %s) RETURNING id""",
                 (data.name, data.serial_number, data.category_id, data.location_id, data.status),
             ).fetchone()["id"]
+            add_history(conn, new_id, "CREATE", user, None, data.model_dump())
             return fetch_device(conn, new_id)
     except psycopg.Error as e:
         db_error(e)
 
 
 @app.put("/api/devices/{device_id}")
-def update_device(device_id: int, data: DeviceIn):
-    """Pełna aktualizacja urządzenia; 404 jeśli nie istnieje."""
+def update_device(device_id: int, data: DeviceIn, x_user: str | None = Header(default=None, max_length=300)):
+    """Pełna aktualizacja urządzenia + wpis UPDATE w historii; 404 jeśli nie istnieje."""
+    user = current_user(x_user)
     try:
         with get_conn() as conn:
-            updated = conn.execute(
+            old = fetch_device(conn, device_id)  # 404, jeśli brak
+            conn.execute(
                 """UPDATE devices
                    SET name = %s, serial_number = %s, category_id = %s, location_id = %s, status = %s
-                   WHERE id = %s RETURNING id""",
+                   WHERE id = %s""",
                 (data.name, data.serial_number, data.category_id, data.location_id, data.status, device_id),
-            ).fetchone()
-            if updated is None:
-                raise HTTPException(404, f"Urządzenie o id={device_id} nie istnieje")
+            )
+            add_history(conn, device_id, "UPDATE", user, old, data.model_dump())
             return fetch_device(conn, device_id)
     except psycopg.Error as e:
         db_error(e)
 
 
 @app.delete("/api/devices/{device_id}", status_code=204)
-def delete_device(device_id: int):
-    """Usunięcie urządzenia; 404 jeśli nie istnieje."""
+def delete_device(device_id: int, x_user: str | None = Header(default=None, max_length=300)):
+    """Miękkie usunięcie (przeniesienie do archiwum) + wpis DELETE w historii; 404 jeśli nie istnieje."""
+    user = current_user(x_user)
     with get_conn() as conn:
-        deleted = conn.execute("DELETE FROM devices WHERE id = %s RETURNING id", (device_id,)).fetchone()
-    if deleted is None:
-        raise HTTPException(404, f"Urządzenie o id={device_id} nie istnieje")
+        old = fetch_device(conn, device_id)  # 404, jeśli brak lub już usunięte
+        conn.execute("UPDATE devices SET deleted_at = NOW() WHERE id = %s", (device_id,))
+        add_history(conn, device_id, "DELETE", user, old, None)
     return Response(status_code=204)
+
+
+@app.get("/api/devices/{device_id}/history")
+def device_history(device_id: int):
+    """Historia zmian urządzenia (także usuniętego): kto, kiedy, co zmienił; 404 jeśli nie istniało."""
+    with get_conn() as conn:
+        fetch_device(conn, device_id, include_deleted=True)  # 404, jeśli nigdy nie istniało
+        return conn.execute(
+            """SELECT id, device_id, action, changed_by, changed_at, changes
+               FROM device_history WHERE device_id = %s ORDER BY changed_at, id""",
+            (device_id,),
+        ).fetchall()
