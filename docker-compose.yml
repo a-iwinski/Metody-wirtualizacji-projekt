@@ -1,16 +1,18 @@
-# AI: plik przygotowany z pomocą Claude (Anthropic) – szkielet KM1
+# AI: plik przygotowany z pomocą Claude (Anthropic)
+# Zmienne mają wartości domyślne (${ZMIENNA:-domyślna}), więc `docker compose up`
+# działa z czystego klonu bez pliku .env. Plik .env (wzór: .env.example) je nadpisuje.
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:-inwentaryzacja}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-zmien_mnie}
+      POSTGRES_DB: ${POSTGRES_DB:-inwentaryzacja}
     volumes:
       - db_data:/var/lib/postgresql/data
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-inwentaryzacja} -d $${POSTGRES_DB:-inwentaryzacja}"]
       interval: 3s
       timeout: 3s
       retries: 10
@@ -20,13 +22,13 @@ services:
   backend:
     build: ./backend
     environment:
-      DB_HOST: ${DB_HOST}
-      DB_PORT: ${DB_PORT}
-      DB_USER: ${POSTGRES_USER}
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
-      DB_NAME: ${POSTGRES_DB}
+      DB_HOST: ${DB_HOST:-db}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${POSTGRES_USER:-inwentaryzacja}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-zmien_mnie}
+      DB_NAME: ${POSTGRES_DB:-inwentaryzacja}
     ports:
-      - "${BACKEND_PORT}:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -44,9 +46,9 @@ services:
   frontend:
     build: ./frontend
     environment:
-      BACKEND_URL: ${BACKEND_URL}
+      BACKEND_URL: ${BACKEND_URL:-http://backend:8000}
     ports:
-      - "${FRONTEND_PORT}:80"
+      - "${FRONTEND_PORT:-8080}:80"
     depends_on:
       backend:
         condition: service_healthy
