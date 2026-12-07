@@ -1,6 +1,8 @@
 // AI: plik przygotowany z pomocą Claude (Anthropic) – logika widoku listy
 // Frontend łączy się wyłącznie z backendem (przez /api, proxy w nginx).
 
+const showDeleted = document.getElementById("show-deleted");
+
 async function loadHealth() {
   const el = document.getElementById("status");
   try {
@@ -15,27 +17,39 @@ async function loadHealth() {
   }
 }
 
+function link(href, text) {
+  const a = document.createElement("a");
+  a.href = href;
+  a.textContent = text;
+  return a;
+}
+
 async function loadDevices() {
   const tbody = document.getElementById("devices");
   try {
-    const res = await fetch("/api/devices");
+    const res = await fetch(`/api/devices?include_deleted=${showDeleted.checked}`);
     const devices = await res.json();
     tbody.innerHTML = "";
     for (const d of devices) {
+      const deleted = d.deleted_at !== null;
       const tr = document.createElement("tr");
-      for (const v of [d.id, d.name, d.serial_number, d.category, d.location, d.status]) {
+      if (deleted) tr.className = "deleted";
+      const status = deleted ? "usunięte" : d.status;
+      for (const v of [d.id, d.name, d.serial_number, d.category, d.location, status]) {
         const td = document.createElement("td");
         td.textContent = v ?? ""; // textContent – ochrona przed XSS
         tr.appendChild(td);
       }
       const actions = document.createElement("td");
-      const edit = document.createElement("a");
-      edit.href = `device.html?id=${d.id}`;
-      edit.textContent = "Edytuj";
-      const del = document.createElement("button");
-      del.textContent = "Usuń";
-      del.onclick = () => deleteDevice(d.id);
-      actions.append(edit, " ", del);
+      actions.className = "actions";
+      if (!deleted) {
+        actions.append(link(`device.html?id=${d.id}`, "Edytuj"));
+        const del = document.createElement("button");
+        del.textContent = "Usuń";
+        del.onclick = () => deleteDevice(d.id);
+        actions.append(del);
+      }
+      actions.append(link(`history.html?id=${d.id}`, "Historia"));
       tr.appendChild(actions);
       tbody.appendChild(tr);
     }
@@ -45,9 +59,10 @@ async function loadDevices() {
 }
 
 async function deleteDevice(id) {
-  const res = await fetch(`/api/devices/${id}`, { method: "DELETE" });
+  const res = await api(`/api/devices/${id}`, { method: "DELETE" });
   if (res.ok) loadDevices();
 }
 
+showDeleted.addEventListener("change", loadDevices);
 loadHealth();
 loadDevices();

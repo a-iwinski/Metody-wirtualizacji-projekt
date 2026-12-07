@@ -38,7 +38,7 @@ form.addEventListener("submit", async (e) => {
   body.category_id = Number(body.category_id);
   body.location_id = Number(body.location_id);
 
-  const res = await fetch(id ? `/api/devices/${id}` : "/api/devices", {
+  const res = await api(id ? `/api/devices/${id}` : "/api/devices", {
     method: id ? "PUT" : "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),

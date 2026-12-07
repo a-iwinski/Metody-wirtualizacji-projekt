@@ -8,7 +8,11 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav><a href="index.html">Lista urządzeń</a><a href="device.html" class="active">Dodaj urządzenie</a></nav>
+  <nav>
+    <a href="index.html">Lista urządzeń</a>
+    <a href="device.html" class="active">Dodaj urządzenie</a>
+    <label class="user">Użytkownik <input id="user" placeholder="imię i nazwisko" maxlength="100"></label>
+  </nav>
   <h1 id="title">Dodaj urządzenie</h1>
 
   <form id="form">
@@ -28,6 +32,7 @@
   </form>
   <div id="msg"></div>
 
+  <script src="common.js"></script>
   <script src="device.js"></script>
 </body>
 </html>

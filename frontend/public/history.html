@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- AI: plik przygotowany z pomocą Claude (Anthropic) – widok 3: historia zmian urządzenia (zmiana od klienta) -->
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inwentaryzacja sprzętu IT – historia</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <nav>
+    <a href="index.html">Lista urządzeń</a>
+    <a href="device.html">Dodaj urządzenie</a>
+    <label class="user">Użytkownik <input id="user" placeholder="imię i nazwisko" maxlength="100"></label>
+  </nav>
+  <h1 id="title">Historia zmian</h1>
+  <div id="msg"></div>
+
+  <table>
+    <thead>
+      <tr><th>Kiedy</th><th>Kto</th><th>Akcja</th><th>Zmiany</th></tr>
+    </thead>
+    <tbody id="history"></tbody>
+  </table>
+
+  <script src="common.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

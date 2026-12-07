@@ -8,9 +8,14 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <nav><a href="index.html" class="active">Lista urządzeń</a><a href="device.html">Dodaj urządzenie</a></nav>
+  <nav>
+    <a href="index.html" class="active">Lista urządzeń</a>
+    <a href="device.html">Dodaj urządzenie</a>
+    <label class="user">Użytkownik <input id="user" placeholder="imię i nazwisko" maxlength="100"></label>
+  </nav>
   <h1>Inwentaryzacja sprzętu IT</h1>
   <div id="status">Sprawdzanie połączenia…</div>
+  <label class="toggle"><input type="checkbox" id="show-deleted"> Pokaż usunięte (archiwum)</label>
 
   <table>
     <thead>
@@ -19,6 +24,7 @@
     <tbody id="devices"></tbody>
   </table>
 
+  <script src="common.js"></script>
   <script src="list.js"></script>
 </body>
 </html>
