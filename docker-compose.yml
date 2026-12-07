@@ -14,6 +14,8 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
+    networks:
+      - backend_net
 
   backend:
     build: ./backend
@@ -35,6 +37,9 @@ services:
       timeout: 3s
       retries: 10
       start_period: 5s
+    networks:
+      - backend_net
+      - frontend_net
 
   frontend:
     build: ./frontend
@@ -45,6 +50,15 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      - frontend_net
+
+# Jawnie zdefiniowane sieci:
+#   frontend_net – frontend (nginx) <-> backend
+#   backend_net  – backend <-> baza; frontend nie ma dostępu do bazy
+networks:
+  frontend_net:
+  backend_net:
 
 volumes:
   db_data:
