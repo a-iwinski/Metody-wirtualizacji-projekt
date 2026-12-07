@@ -55,6 +55,19 @@ services:
     networks:
       - frontend_net
 
+  # Testy automatyczne API (pytest). Nie startują przy zwykłym `docker compose up`
+  # (profil "test"); uruchomienie jedną komendą:  docker compose run --rm tests
+  tests:
+    build: ./tests
+    profiles: ["test"]
+    environment:
+      API_URL: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - frontend_net
+
 # Jawnie zdefiniowane sieci:
 #   frontend_net – frontend (nginx) <-> backend
 #   backend_net  – backend <-> baza; frontend nie ma dostępu do bazy
