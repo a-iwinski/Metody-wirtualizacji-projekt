@@ -21,3 +21,9 @@ td.actions > * { margin-right: .5rem; }
 tr.deleted td { color: #999; }
 tr.deleted td:nth-child(6) { font-style: italic; }
 td div + div { margin-top: .15rem; }
+.filters { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .5rem; max-width: none; }
+.filters input[type=search] { flex: 1 1 14rem; }
+th[data-sort] { cursor: pointer; user-select: none; white-space: nowrap; }
+th[data-sort]:hover { background: #e8e8e8; }
+th[data-sort].sorted::after { content: " ▲"; font-size: .75em; }
+th[data-sort].sorted.desc::after { content: " ▼"; }

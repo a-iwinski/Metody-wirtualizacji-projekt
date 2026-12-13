@@ -15,11 +15,28 @@
   </nav>
   <h1>Inwentaryzacja sprzętu IT</h1>
   <div id="status">Sprawdzanie połączenia…</div>
+
+  <form id="filters" class="filters">
+    <input name="q" type="search" placeholder="Szukaj: nazwa lub nr seryjny" maxlength="100">
+    <select name="category_id"><option value="">Wszystkie kategorie</option></select>
+    <select name="location_id"><option value="">Wszystkie lokalizacje</option></select>
+    <select name="status">
+      <option value="">Wszystkie statusy</option>
+      <option value="w_uzyciu">w użyciu</option>
+      <option value="w_magazynie">w magazynie</option>
+      <option value="w_naprawie">w naprawie</option>
+      <option value="wycofany">wycofany</option>
+    </select>
+    <button type="reset">Wyczyść</button>
+  </form>
   <label class="toggle"><input type="checkbox" id="show-deleted"> Pokaż usunięte (archiwum)</label>
 
   <table>
     <thead>
-      <tr><th>ID</th><th>Nazwa</th><th>Nr seryjny</th><th>Kategoria</th><th>Lokalizacja</th><th>Status</th><th></th></tr>
+      <tr>
+        <th data-sort="id">ID</th><th data-sort="name">Nazwa</th><th data-sort="serial_number">Nr seryjny</th>
+        <th data-sort="category">Kategoria</th><th data-sort="location">Lokalizacja</th><th data-sort="status">Status</th><th></th>
+      </tr>
     </thead>
     <tbody id="devices"></tbody>
   </table>
