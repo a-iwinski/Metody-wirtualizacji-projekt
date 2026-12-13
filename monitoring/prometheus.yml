@@ -1,0 +1,11 @@
+# AI: plik przygotowany z pomocą Claude (Anthropic) – BONUS 3: konfiguracja Prometheusa
+# Co 5 s Prometheus pobiera (scrape) metryki z backendu: http://backend:8000/metrics
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: backend
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["backend:8000"]

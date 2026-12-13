@@ -1,0 +1,9 @@
+# AI: plik przygotowany z pomocą Claude (Anthropic) – BONUS 3: wczytanie dashboardów z plików JSON
+apiVersion: 1
+providers:
+  - name: inwentaryzacja
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

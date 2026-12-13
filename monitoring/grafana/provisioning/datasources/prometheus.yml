@@ -1,0 +1,10 @@
+# AI: plik przygotowany z pomocą Claude (Anthropic) – BONUS 3: źródło danych Grafany (automatycznie przy starcie)
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
