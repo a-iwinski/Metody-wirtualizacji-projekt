@@ -1,5 +1,6 @@
 # AI: plik przygotowany z pomocą Claude (Anthropic) – API backendu (KM1, KM2, zmiana od klienta, bonusy)
 import os
+import time
 from typing import Literal
 from urllib.parse import unquote
 
@@ -12,9 +13,23 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-import cache  # BONUS 1: Redis
+import cache    # BONUS 1: Redis
+import metrics  # BONUS 3: Prometheus
 
 app = FastAPI(title="Inwentaryzacja sprzętu IT")
+
+
+@app.middleware("http")
+async def measure_requests(request: Request, call_next):
+    """BONUS 3: liczba i czas trwania każdego zapytania (etykieta path = szablon trasy, np. /api/devices/{device_id})."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    route = request.scope.get("route")
+    path = route.path if route else "inne"
+    if path != "/metrics":
+        metrics.REQUESTS.labels(request.method, path, str(response.status_code)).inc()
+        metrics.LATENCY.labels(request.method, path).observe(time.perf_counter() - start)
+    return response
 
 # Dozwolone statusy urządzenia
 Status = Literal["w_uzyciu", "w_magazynie", "w_naprawie", "wycofany"]
@@ -78,6 +93,7 @@ def db_error(e: psycopg.Error):
 def cached(key: str, load, ttl: int = cache.CACHE_TTL):
     """Odpowiedź z Redisa (HIT) albo z bazy (MISS) – status w nagłówku X-Cache."""
     data, status = cache.get(key)
+    metrics.CACHE.labels(status.lower()).inc()
     if data is None:
         data = jsonable_encoder(load())
         if status == "MISS":
@@ -98,6 +114,19 @@ def health():
         raise HTTPException(503, "Brak połączenia z bazą")
     # cache nie jest krytyczny – bez Redisa aplikacja działa, tylko wolniej
     return {"status": "ok", "db": "ok", "cache": "ok" if cache.ping() else "niedostępny"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def prometheus_metrics():
+    """BONUS 3: metryki w formacie Prometheusa (pobierane przez kontener prometheus)."""
+    try:
+        with get_conn() as conn:
+            n = conn.execute("SELECT count(*) AS n FROM devices WHERE deleted_at IS NULL").fetchone()["n"]
+        metrics.DEVICES.set(n)
+    except Exception:
+        pass  # brak bazy nie może blokować metryk
+    body, content_type = metrics.render()
+    return Response(content=body, media_type=content_type)
 
 
 # ---------- słowniki ----------
@@ -134,6 +163,7 @@ def add_history(conn, device_id: int, action: str, user: str, old: dict | None, 
         "INSERT INTO device_history (device_id, action, changed_by, changes) VALUES (%s, %s, %s, %s)",
         (device_id, action, user, Jsonb(changes)),
     )
+    metrics.CHANGES.labels(action).inc()
 
 
 # ---------- urządzenia (CRUD) ----------
