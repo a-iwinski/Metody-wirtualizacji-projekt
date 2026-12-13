@@ -4,7 +4,7 @@ from typing import Literal
 from urllib.parse import unquote
 
 import psycopg
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
@@ -137,12 +137,54 @@ def fetch_device(conn, device_id: int, include_deleted: bool = False):
     return device
 
 
+# Biała lista kolumn sortowania: nazwy kolumny nie da się przekazać jako parametru %s,
+# więc do SQL trafia wyłącznie wartość z tego słownika (ochrona przed SQL injection).
+SORT_COLUMNS = {
+    "id": "d.id",
+    "name": "d.name",
+    "serial_number": "d.serial_number",
+    "category": "c.name",
+    "location": "l.name",
+    "status": "d.status",
+    "created_at": "d.created_at",
+}
+SortField = Literal["id", "name", "serial_number", "category", "location", "status", "created_at"]
+
+
 @app.get("/api/devices")
-def list_devices(include_deleted: bool = False):
-    """Lista urządzeń; ?include_deleted=true pokazuje też usunięte (archiwum)."""
-    sql = DEVICE_SELECT + ("" if include_deleted else " WHERE d.deleted_at IS NULL") + " ORDER BY d.id"
+def list_devices(
+    q: str | None = Query(default=None, max_length=100),          # szukaj w nazwie i nr seryjnym
+    category_id: int | None = Query(default=None, gt=0),
+    location_id: int | None = Query(default=None, gt=0),
+    status: Status | None = None,
+    sort: SortField = "id",                                       # po której kolumnie sortować
+    order: Literal["asc", "desc"] = "asc",                        # rosnąco / malejąco
+    include_deleted: bool = False,                                # także usunięte (archiwum)
+):
+    """Lista urządzeń z filtrowaniem i sortowaniem, np. ?q=dell&status=w_uzyciu&sort=name&order=desc"""
+    where, params = [], []
+    if not include_deleted:
+        where.append("d.deleted_at IS NULL")
+    if q:
+        where.append("(d.name ILIKE %s OR d.serial_number ILIKE %s)")
+        params += [f"%{q}%", f"%{q}%"]
+    if category_id:
+        where.append("d.category_id = %s")
+        params.append(category_id)
+    if location_id:
+        where.append("d.location_id = %s")
+        params.append(location_id)
+    if status:
+        where.append("d.status = %s")
+        params.append(status)
+
+    sql = DEVICE_SELECT
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += f" ORDER BY {SORT_COLUMNS[sort]} {order.upper()}, d.id {order.upper()}"
+
     with get_conn() as conn:
-        return conn.execute(sql).fetchall()
+        return conn.execute(sql, params).fetchall()
 
 
 @app.get("/api/devices/{device_id}")
