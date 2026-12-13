@@ -391,3 +391,29 @@ def test_cache_dictionaries():
     skip_without_redis()
     cache_status("/api/categories")
     assert cache_status("/api/categories")[0] == "HIT"
+
+
+# ---------------- BONUS 3: metryki Prometheusa ----------------
+
+def test_metrics_endpoint_prometheus_format():
+    requests.get(url("/api/devices"))
+    res = requests.get(url("/metrics"))
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/plain")
+    body = res.text
+    for name in ["http_requests_total", "http_request_duration_seconds_bucket",
+                 "cache_requests_total", "device_changes_total", "devices_active"]:
+        assert name in body
+    assert 'path="/api/devices"' in body           # etykieta = szablon trasy, nie konkretny adres
+
+
+def test_metrics_count_requests_and_changes():
+    def value(metric_line_start):
+        for line in requests.get(url("/metrics")).text.splitlines():
+            if line.startswith(metric_line_start):
+                return float(line.split()[-1])
+        return 0.0
+    created_before = value('device_changes_total{action="CREATE"}')
+    dev = requests.post(url("/api/devices"), json=device_body()).json()
+    assert value('device_changes_total{action="CREATE"}') == created_before + 1
+    requests.delete(url(f"/api/devices/{dev['id']}"))
