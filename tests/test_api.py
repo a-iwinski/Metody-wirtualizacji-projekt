@@ -269,3 +269,76 @@ def test_history_invalid_id_400():
 def test_user_name_too_long_400():
     res = requests.post(url("/api/devices"), json=device_body(), headers=user_header("x" * 101))
     assert res.status_code == 400
+
+
+# ---------------- filtrowanie i sortowanie listy ----------------
+
+@pytest.fixture
+def three_devices():
+    """Trzy urządzenia z unikalnym znacznikiem w nazwie – do testów filtrów i sortowania."""
+    tag = uuid.uuid4().hex[:8]
+    specs = [("B-" + tag, 1, 1, "w_uzyciu"), ("A-" + tag, 2, 2, "w_naprawie"), ("C-" + tag, 1, 3, "w_magazynie")]
+    created = [requests.post(url("/api/devices"), json=device_body(name=n, category_id=c, location_id=l, status=s)).json()
+               for n, c, l, s in specs]
+    yield tag, created
+    for d in created:
+        requests.delete(url(f"/api/devices/{d['id']}"))
+
+
+def names(params):
+    res = requests.get(url("/api/devices"), params=params)
+    assert res.status_code == 200, res.text
+    return [d["name"] for d in res.json()]
+
+
+def test_filter_by_text(three_devices):
+    tag, _ = three_devices
+    assert sorted(names({"q": tag})) == ["A-" + tag, "B-" + tag, "C-" + tag]
+
+
+def test_filter_by_serial_number(three_devices):
+    _, created = three_devices
+    assert names({"q": created[0]["serial_number"]}) == [created[0]["name"]]
+
+
+def test_filter_by_category(three_devices):
+    tag, _ = three_devices
+    assert sorted(names({"q": tag, "category_id": 1})) == ["B-" + tag, "C-" + tag]
+
+
+def test_filter_by_location(three_devices):
+    tag, _ = three_devices
+    assert names({"q": tag, "location_id": 3}) == ["C-" + tag]
+
+
+def test_filter_by_status(three_devices):
+    tag, _ = three_devices
+    assert names({"q": tag, "status": "w_naprawie"}) == ["A-" + tag]
+
+
+def test_sort_by_name_asc(three_devices):
+    tag, _ = three_devices
+    assert names({"q": tag, "sort": "name", "order": "asc"}) == ["A-" + tag, "B-" + tag, "C-" + tag]
+
+
+def test_sort_by_name_desc(three_devices):
+    tag, _ = three_devices
+    assert names({"q": tag, "sort": "name", "order": "desc"}) == ["C-" + tag, "B-" + tag, "A-" + tag]
+
+
+def test_default_sort_by_id_asc(three_devices):
+    tag, created = three_devices
+    assert names({"q": tag}) == [d["name"] for d in created]   # w kolejności dodania (id rosnąco)
+
+
+@pytest.mark.parametrize("params", [{"sort": "password"}, {"order": "up"}, {"status": "zgubiony"},
+                                    {"category_id": "abc"}, {"location_id": 0}],
+                         ids=["zla_kolumna", "zly_kierunek", "zly_status", "zly_typ", "id_zero"])
+def test_list_invalid_params_400(params):
+    assert requests.get(url("/api/devices"), params=params).status_code == 400
+
+
+def test_filter_sql_injection_is_harmless():
+    res = requests.get(url("/api/devices"), params={"q": "'; DROP TABLE devices; --"})
+    assert res.status_code == 200 and res.json() == []
+    assert requests.get(url("/api/devices")).status_code == 200   # tabela nadal istnieje
