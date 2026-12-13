@@ -109,6 +109,8 @@ services:
   tests:
     build: ./tests
     profiles: ["test"]
+    volumes:
+      - ./tests:/tests   # test dopisany w tests/test_api.py działa od razu, bez przebudowy obrazu
     environment:
       API_URL: http://backend:8000
     depends_on:
