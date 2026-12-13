@@ -1,15 +1,18 @@
-# AI: plik przygotowany z pomocą Claude (Anthropic) – API backendu (KM1, KM2, zmiana od klienta)
+# AI: plik przygotowany z pomocą Claude (Anthropic) – API backendu (KM1, KM2, zmiana od klienta, bonusy)
 import os
 from typing import Literal
 from urllib.parse import unquote
 
 import psycopg
 from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
+
+import cache  # BONUS 1: Redis
 
 app = FastAPI(title="Inwentaryzacja sprzętu IT")
 
@@ -70,6 +73,18 @@ def db_error(e: psycopg.Error):
     raise e
 
 
+# ---------- cache (BONUS 1) ----------
+
+def cached(key: str, load, ttl: int = cache.CACHE_TTL):
+    """Odpowiedź z Redisa (HIT) albo z bazy (MISS) – status w nagłówku X-Cache."""
+    data, status = cache.get(key)
+    if data is None:
+        data = jsonable_encoder(load())
+        if status == "MISS":
+            cache.put(key, data, ttl)
+    return JSONResponse(content=data, headers={"X-Cache": status})
+
+
 # ---------- health ----------
 
 @app.get("/health")
@@ -79,9 +94,10 @@ def health():
     try:
         with get_conn() as conn:
             conn.execute("SELECT 1")
-        return {"status": "ok", "db": "ok"}
     except Exception:
         raise HTTPException(503, "Brak połączenia z bazą")
+    # cache nie jest krytyczny – bez Redisa aplikacja działa, tylko wolniej
+    return {"status": "ok", "db": "ok", "cache": "ok" if cache.ping() else "niedostępny"}
 
 
 # ---------- słowniki ----------
@@ -89,15 +105,19 @@ def health():
 @app.get("/api/categories")
 def list_categories():
     """Lista kategorii (do formularza)."""
-    with get_conn() as conn:
-        return conn.execute("SELECT id, name FROM categories ORDER BY name").fetchall()
+    def load():
+        with get_conn() as conn:
+            return conn.execute("SELECT id, name FROM categories ORDER BY name").fetchall()
+    return cached("dict:categories", load, ttl=300)
 
 
 @app.get("/api/locations")
 def list_locations():
     """Lista lokalizacji (do formularza)."""
-    with get_conn() as conn:
-        return conn.execute("SELECT id, name FROM locations ORDER BY name").fetchall()
+    def load():
+        with get_conn() as conn:
+            return conn.execute("SELECT id, name FROM locations ORDER BY name").fetchall()
+    return cached("dict:locations", load, ttl=300)
 
 
 # ---------- historia (zmiana od klienta) ----------
@@ -153,6 +173,7 @@ SortField = Literal["id", "name", "serial_number", "category", "location", "stat
 
 @app.get("/api/devices")
 def list_devices(
+    request: Request,
     q: str | None = Query(default=None, max_length=100),          # szukaj w nazwie i nr seryjnym
     category_id: int | None = Query(default=None, gt=0),
     location_id: int | None = Query(default=None, gt=0),
@@ -183,8 +204,13 @@ def list_devices(
         sql += " WHERE " + " AND ".join(where)
     sql += f" ORDER BY {SORT_COLUMNS[sort]} {order.upper()}, d.id {order.upper()}"
 
-    with get_conn() as conn:
-        return conn.execute(sql, params).fetchall()
+    def load():
+        with get_conn() as conn:
+            return conn.execute(sql, params).fetchall()
+
+    # klucz cache = posortowane parametry zapytania, np. devices:list:order=desc&q=dell&sort=name
+    key = "devices:list:" + "&".join(f"{k}={v}" for k, v in sorted(request.query_params.items()))
+    return cached(key, load)
 
 
 @app.get("/api/devices/{device_id}")
@@ -206,9 +232,11 @@ def create_device(data: DeviceIn, x_user: str | None = Header(default=None, max_
                 (data.name, data.serial_number, data.category_id, data.location_id, data.status),
             ).fetchone()["id"]
             add_history(conn, new_id, "CREATE", user, None, data.model_dump())
-            return fetch_device(conn, new_id)
+            created = fetch_device(conn, new_id)
     except psycopg.Error as e:
         db_error(e)
+    cache.invalidate("devices:")  # po zatwierdzeniu transakcji – lista w cache jest już nieaktualna
+    return created
 
 
 @app.put("/api/devices/{device_id}")
@@ -225,9 +253,11 @@ def update_device(device_id: int, data: DeviceIn, x_user: str | None = Header(de
                 (data.name, data.serial_number, data.category_id, data.location_id, data.status, device_id),
             )
             add_history(conn, device_id, "UPDATE", user, old, data.model_dump())
-            return fetch_device(conn, device_id)
+            updated = fetch_device(conn, device_id)
     except psycopg.Error as e:
         db_error(e)
+    cache.invalidate("devices:")
+    return updated
 
 
 @app.delete("/api/devices/{device_id}", status_code=204)
@@ -238,6 +268,7 @@ def delete_device(device_id: int, x_user: str | None = Header(default=None, max_
         old = fetch_device(conn, device_id)  # 404, jeśli brak lub już usunięte
         conn.execute("UPDATE devices SET deleted_at = NOW() WHERE id = %s", (device_id,))
         add_history(conn, device_id, "DELETE", user, old, None)
+    cache.invalidate("devices:")
     return Response(status_code=204)
 
 

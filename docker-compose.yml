@@ -19,6 +19,18 @@ services:
     networks:
       - backend_net
 
+  # BONUS 1: cache w Redisie (tylko w pamięci, bez zapisu na dysk – cache można w każdej chwili odtworzyć)
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    networks:
+      - backend_net
+
   backend:
     build: ./backend
     environment:
@@ -27,10 +39,14 @@ services:
       DB_USER: ${POSTGRES_USER:-inwentaryzacja}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-zmien_mnie}
       DB_NAME: ${POSTGRES_DB:-inwentaryzacja}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      CACHE_TTL: ${CACHE_TTL:-60}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       # obraz python:slim nie ma curla – sprawdzamy /health samym Pythonem
@@ -70,7 +86,7 @@ services:
 
 # Jawnie zdefiniowane sieci:
 #   frontend_net – frontend (nginx) <-> backend
-#   backend_net  – backend <-> baza; frontend nie ma dostępu do bazy
+#   backend_net  – backend <-> baza i Redis; frontend nie ma do nich dostępu
 networks:
   frontend_net:
   backend_net:

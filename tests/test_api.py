@@ -55,7 +55,8 @@ def history(device_id):
 def test_health_ok():
     res = requests.get(url("/health"))
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "db": "ok"}
+    body = res.json()
+    assert body["status"] == "ok" and body["db"] == "ok"
 
 
 # ---------------- GET /api/devices (lista) ----------------
@@ -342,3 +343,51 @@ def test_filter_sql_injection_is_harmless():
     res = requests.get(url("/api/devices"), params={"q": "'; DROP TABLE devices; --"})
     assert res.status_code == 200 and res.json() == []
     assert requests.get(url("/api/devices")).status_code == 200   # tabela nadal istnieje
+
+
+# ---------------- BONUS 1: cache w Redisie ----------------
+
+def cache_status(path, params=None):
+    res = requests.get(url(path), params=params)
+    assert res.status_code == 200
+    return res.headers.get("X-Cache"), res.json()
+
+
+def skip_without_redis():
+    if requests.get(url("/health")).json().get("cache") != "ok":
+        pytest.skip("Redis niedostępny – cache wyłączony (BYPASS)")
+
+
+def test_cache_miss_then_hit():
+    skip_without_redis()
+    params = {"q": "cache-" + uuid.uuid4().hex[:8]}      # unikalne zapytanie → na pewno nie ma go w cache
+    assert cache_status("/api/devices", params)[0] == "MISS"
+    assert cache_status("/api/devices", params)[0] == "HIT"
+
+
+def test_cache_invalidated_after_create_update_delete():
+    skip_without_redis()
+    tag = "inval-" + uuid.uuid4().hex[:8]
+    params = {"q": tag}
+    cache_status("/api/devices", params)
+    assert cache_status("/api/devices", params) == ("HIT", [])
+
+    dev = requests.post(url("/api/devices"), json=device_body(name=tag)).json()          # POST czyści cache
+    status, data = cache_status("/api/devices", params)
+    assert status == "MISS" and [d["id"] for d in data] == [dev["id"]]
+
+    cache_status("/api/devices", params)
+    requests.put(url(f"/api/devices/{dev['id']}"),                                        # PUT czyści cache
+                 json=device_body(name=tag + "-zm", serial_number=dev["serial_number"]))
+    status, data = cache_status("/api/devices", params)
+    assert status == "MISS" and data[0]["name"] == tag + "-zm"
+
+    cache_status("/api/devices", params)
+    requests.delete(url(f"/api/devices/{dev['id']}"))                                     # DELETE czyści cache
+    assert cache_status("/api/devices", params) == ("MISS", [])
+
+
+def test_cache_dictionaries():
+    skip_without_redis()
+    cache_status("/api/categories")
+    assert cache_status("/api/categories")[0] == "HIT"
